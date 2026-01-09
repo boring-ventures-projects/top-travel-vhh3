@@ -1,0 +1,423 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+// Looking for ways to speed up your queries, or scale easily with your serverless or edge functions?
+// Try Prisma Accelerate: https://pris.ly/cli/accelerate-init
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+        
+
+enum UserRole {
+  USER
+  SUPERADMIN
+}
+
+// Content publication status used by most CMS entities
+enum ContentStatus {
+  DRAFT
+  PUBLISHED
+}
+
+// Currency enumeration for static "from" prices
+enum Currency {
+  BOB
+  USD
+}
+
+// Tags can be categorized for filtering and IA
+enum TagType {
+  REGION
+  THEME
+  DEPARTMENT
+}
+
+// Supported department landings
+enum DepartmentType {
+  WEDDINGS
+  QUINCEANERA
+}
+
+// Testimonials moderation lifecycle
+enum TestimonialStatus {
+  PENDING
+  APPROVED
+  PUBLISHED
+}
+
+// Event categories for filtering and organization
+enum EventCategory {
+  MUSIC
+  SPORTS
+  SPECIAL
+}
+
+model Profile {
+  id            String               @id @default(cuid())
+  userId        String               @unique
+  avatarUrl     String?
+  createdAt     DateTime             @default(now())
+  updatedAt     DateTime             @updatedAt
+  active        Boolean              @default(true)
+  firstName     String?              @map("first_name")
+  lastName      String?              @map("last_name")
+  role          UserRole             @default(USER)
+
+  @@index([userId])
+  @@map("profiles")
+}
+
+// Destinations (country/city) used for discovery and for linking to packages
+model Destination {
+  id            String        @id @default(cuid())
+  slug          String        @unique
+  country       String
+  city          String
+  description   String?
+  heroImageUrl  String?
+  pdfUrl        String?       // URL to PDF document in documents bucket
+  isFeatured    Boolean       @default(false)
+
+  // Relations
+  packageDestinations PackageDestination[]
+  fixedDepartures     FixedDeparture[]
+  events              Event[]
+  offers              Offer[]
+  destinationTags     DestinationTag[]
+
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+
+  @@index([country, city])
+  @@index([isFeatured])
+}
+
+// Tags taxonomy for regions, themes, departments, etc.
+model Tag {
+  id       String   @id @default(cuid())
+  name     String
+  slug     String   @unique
+  type     TagType
+
+  // Relations
+  packageTags    PackageTag[]
+  destinationTags DestinationTag[]
+  offerTags      OfferTag[]
+  eventTags      EventTag[]
+
+  @@index([type])
+}
+
+// Explicit M:N between Destination and Tag
+model DestinationTag {
+  destinationId String
+  tagId         String
+
+  destination Destination @relation(fields: [destinationId], references: [id], onDelete: Cascade)
+  tag         Tag         @relation(fields: [tagId], references: [id], onDelete: Cascade)
+
+  @@id([destinationId, tagId])
+  @@map("destination_tags")
+  @@index([tagId])
+}
+
+// Core Package entity (pre-built or custom)
+model Package {
+  id               String           @id @default(cuid())
+  slug             String           @unique
+  title            String
+  summary          String?
+  heroImageUrl     String?
+  pdfUrl           String?          // URL to PDF document in documents bucket
+  gallery          Json?
+  itineraryJson    Json?
+  inclusions       String[]
+  exclusions       String[]
+  durationDays     Int?
+  fromPrice        Decimal?
+  currency         Currency?
+  isCustom         Boolean          @default(false)
+  isTop            Boolean          @default(false)  // Top packages filter
+  status           ContentStatus    @default(DRAFT)
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
+
+  // Relations
+  packageDestinations PackageDestination[]
+  packageTags         PackageTag[]
+  offers              Offer[]
+
+  @@index([status])
+  @@index([isCustom])
+  @@index([isTop])
+  @@index([createdAt])
+}
+
+// Explicit M:N between Package and Destination
+model PackageDestination {
+  packageId     String
+  destinationId String
+
+  package     Package     @relation(fields: [packageId], references: [id], onDelete: Cascade)
+  destination Destination @relation(fields: [destinationId], references: [id], onDelete: Cascade)
+
+  @@id([packageId, destinationId])
+  @@map("package_destinations")
+  @@index([destinationId])
+}
+
+// Explicit M:N between Package and Tag
+model PackageTag {
+  packageId String
+  tagId     String
+
+  package Package @relation(fields: [packageId], references: [id], onDelete: Cascade)
+  tag     Tag     @relation(fields: [tagId], references: [id], onDelete: Cascade)
+
+  @@id([packageId, tagId])
+  @@map("package_tags")
+  @@index([tagId])
+}
+
+// Concerts/Events entity
+model Event {
+  id              String         @id @default(cuid())
+  slug            String         @unique
+  title           String
+  artistOrEvent   String
+  category        EventCategory? // Event category for filtering
+  destinationId   String?        // Optional destination relation
+  venue           String?
+  startDate       DateTime
+  endDate         DateTime
+  heroImageUrl    String?
+  pdfUrl          String?        // URL to PDF document in documents bucket
+  amenities       String[]
+  exclusions      String[]
+  detailsJson     Json?
+  gallery         Json?
+  fromPrice       Decimal?
+  currency        Currency?
+  status          ContentStatus  @default(DRAFT)
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+
+  // Relations
+  destination Destination? @relation(fields: [destinationId], references: [id])
+  eventTags   EventTag[]
+
+  @@index([destinationId])
+  @@index([startDate, endDate])
+  @@index([status])
+  @@index([category])
+}
+
+// Explicit M:N between Event and Tag
+model EventTag {
+  eventId String
+  tagId   String
+
+  event Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  tag   Tag   @relation(fields: [tagId], references: [id], onDelete: Cascade)
+
+  @@id([eventId, tagId])
+  @@map("event_tags")
+  @@index([tagId])
+}
+
+// Fixed departures (date-bound trips) referencing a Destination
+model FixedDeparture {
+  id            String        @id @default(cuid())
+  slug          String        @unique
+  title         String
+  destinationId String
+  startDate     DateTime
+  endDate       DateTime
+  heroImageUrl  String?
+  pdfUrl        String?       // URL to PDF document in documents bucket
+  amenities     String[]
+  exclusions    String[]
+  detailsJson   Json?
+  seatsInfo     String?
+  status        ContentStatus @default(DRAFT)
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+
+  destination Destination @relation(fields: [destinationId], references: [id])
+
+  @@index([destinationId])
+  @@index([startDate, endDate])
+  @@index([status])
+}
+
+// Offers powering hero and promos; can link to a Package or an external URL
+model Offer {
+  id             String        @id @default(cuid())
+  title          String
+  subtitle       String?
+  bannerImageUrl String?
+  pdfUrl         String?       // URL to PDF document in documents bucket
+  destinationId  String?       // Optional destination relation
+  isFeatured     Boolean       @default(false)
+  startAt        DateTime?
+  endAt          DateTime?
+  status         ContentStatus @default(DRAFT)
+
+  // Either tie to a package or use externalUrl
+  packageId  String?
+  package    Package?   @relation(fields: [packageId], references: [id])
+  externalUrl String?
+
+  // Relations
+  destination Destination? @relation(fields: [destinationId], references: [id])
+  offerTags   OfferTag[]
+
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  @@index([destinationId])
+  @@index([isFeatured])
+  @@index([status])
+  @@index([startAt, endAt])
+}
+
+// Explicit M:N between Offer and Tag
+model OfferTag {
+  offerId String
+  tagId   String
+
+  offer Offer @relation(fields: [offerId], references: [id], onDelete: Cascade)
+  tag   Tag   @relation(fields: [tagId], references: [id], onDelete: Cascade)
+
+  @@id([offerId, tagId])
+  @@map("offer_tags")
+  @@index([tagId])
+}
+
+// Department landing pages: Weddings, Quinceañera
+model Department {
+  id           String          @id @default(cuid())
+  type         DepartmentType  @unique
+  title        String
+  intro        String?
+  heroImageUrl String?
+  themeJson    Json?
+  
+  // Page content fields
+  heroContentJson Json?        // Hero section content (title, subtitle, description, CTAs)
+  packagesJson Json?           // Packages/pricing content
+  servicesJson Json?           // Array of service objects with title, description, icon
+  contactInfoJson Json?        // Contact information (emails, phones, locations)
+  additionalContentJson Json?  // Additional page-specific content (like sample itineraries)
+  
+  createdAt    DateTime        @default(now())
+  updatedAt    DateTime        @updatedAt
+}
+
+// Wedding destinations with specialized content
+model WeddingDestination {
+  id            String        @id @default(cuid())
+  slug          String        @unique
+  name          String        // e.g., "París"
+  title         String        // e.g., "Bodas en París"
+  summary       String?       // Short description for cards
+  description   String?       // Full description
+  heroImageUrl  String?       // Hero image URL
+  gallery       Json?         // Array of image URLs
+  location      String?       // Location information (open text)
+  isFeatured    Boolean       @default(false)
+  
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+  
+  @@index([isFeatured])
+}
+
+// Quinceanera destinations with specialized content
+model QuinceaneraDestination {
+  id            String        @id @default(cuid())
+  slug          String        @unique
+  name          String        // e.g., "París"
+  title         String        // e.g., "Quinceañeras en París"
+  summary       String?       // Short description for cards
+  description   String?       // Full description
+  heroImageUrl  String?       // Hero image URL
+  gallery       Json?         // Array of image URLs
+  location      String?       // Location information (open text)
+  isFeatured    Boolean       @default(false)
+  
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+  
+  @@index([isFeatured])
+}
+
+// Blog posts for different departments
+model BlogPost {
+  id          String        @id @default(cuid())
+  slug        String        @unique
+  title       String
+  excerpt     String?       // Short introduction
+  content     String        // Full blog content
+  heroImageUrl String?
+  author      String?
+  publishedAt DateTime?
+  status      ContentStatus @default(DRAFT)
+  type        DepartmentType // WEDDINGS or QUINCEANERA
+  
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+  
+  @@index([status])
+  @@index([publishedAt])
+  @@index([type])
+}
+
+model Testimonial {
+  id         String            @id @default(cuid())
+  authorName String
+  location   String?
+  rating     Int
+  content    String
+  status     TestimonialStatus @default(PENDING)
+  createdAt  DateTime          @default(now())
+  updatedAt  DateTime          @updatedAt
+
+  @@index([status])
+}
+
+
+
+// Template usage types for different content categories
+enum TemplateUsageType {
+  OFFERS
+  PACKAGES
+  DESTINATIONS
+  EVENTS
+  FIXED_DEPARTURES
+  WEDDINGS
+  QUINCEANERA
+  GENERAL
+}
+
+model WhatsAppTemplate {
+  id           String            @id @default(cuid())
+  name         String            @unique
+  templateBody String
+  phoneNumber  String            // Different phone number for each template
+  phoneNumbers String[]          // Array of phone numbers for this template
+  usageType    TemplateUsageType // What type of content this template is for
+  isDefault    Boolean           @default(false)
+  createdAt    DateTime          @default(now())
+  updatedAt    DateTime          @updatedAt
+
+  @@index([usageType])
+  @@index([isDefault])
+}
